@@ -1,9 +1,17 @@
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 import uuid
 from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 app = FastAPI(title="CoreBank Mock API")
+STATIC_DIR = Path(__file__).parent / "static"
+
+
+@app.get("/")
+def serve_ui():
+    return FileResponse(STATIC_DIR / "index.html")
 
 
 class LoginRequest(BaseModel):
@@ -66,6 +74,15 @@ async def create_transfer(
 
     if amount <= Decimal("0.00"):
         raise HTTPException(status_code=422, detail={"error_code": "INVALID_AMOUNT"})
+
+    if payload.from_account == payload.to_account:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error_code": "SAME_ACCOUNT_TRANSFER",
+                "message": "Source and destination accounts must differ",
+            },
+        )
 
     source = ACCOUNTS.get(payload.from_account)
     dest = ACCOUNTS.get(payload.to_account)
