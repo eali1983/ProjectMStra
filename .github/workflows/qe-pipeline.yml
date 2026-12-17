@@ -1,23 +1,23 @@
 - name: Install Python dependencies
-        run: pip install -r requirements.txt
+  run: pip install -r requirements.txt
 
-      - name: Start mock banking API
-        run: |
-          uvicorn mock_api.app:app --host 127.0.0.1 --port 8000 &
-          SERVER_PID=$!
-          echo "SERVER_PID=$SERVER_PID" >> $GITHUB_ENV
-          sleep 2
+- name: Start mock banking API
+  run: |
+    uvicorn mock_api.app:app --host 127.0.0.1 --port 8000 &
+    SERVER_PID=$!
+    echo "SERVER_PID=$SERVER_PID" >> $GITHUB_ENV
+    sleep 2
 
-      - name: Run API and idempotency tests
-        run: pytest tests/api --junitxml=reports/api-junit.xml
+- name: Run API and idempotency tests
+  run: pytest tests/api --junitxml=reports/api-junit.xml
 
-      - name: Stop mock banking API
-        if: always()
-        run: kill $SERVER_PID || true
+- name: Stop mock banking API
+  if: always()
+  run: kill $SERVER_PID || true
 
 
 
-corebank-qe-portfolio/
+Corebank-qe-portfolio
 ├── docs/
 │   ├── test-strategy.md
 │   ├── risk-register.md
