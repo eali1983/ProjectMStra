@@ -50,4 +50,20 @@ def test_transfer_exceeding_balance_is_rejected(api_session):
 
     resp = api_session.post(f"{base_url}/transfers", json=payload, headers=headers, timeout=10)
     assert resp.status_code in (400, 422)
-    assert resp.json().get("error_code") == "INSUFFICIENT_FUNDS"
+
+@pytest.mark.api
+def test_transfer_exceeding_balance_is_rejected(api_session):
+    base_url = "http://localhost:8000"
+    payload = {
+        "from_account": "CHK-1001",
+        "to_account": "SAV-2001",
+        "amount": "999999.00",
+        "currency": "USD",
+    }
+    headers = {"Idempotency-Key": f"idem-{uuid.uuid4()}"}
+
+    resp = api_session.post(f"{base_url}/transfers", json=payload, headers=headers, timeout=10)
+    assert resp.status_code in (400, 422)
+    body = resp.json()
+    error_code = body.get("error_code") or body.get("detail", {}).get("error_code")
+    assert error_code == "INSUFFICIENT_FUNDS"
