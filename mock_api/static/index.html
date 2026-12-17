@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CoreBank Online Banking</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #f4f6f9; margin: 0; padding: 2rem; color: #1f2937; }
+    .card { background: #fff; max-width: 480px; margin: 0 auto 1.5rem; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,0.08); }
+    h1, h2 { margin-top: 0; }
+    label { display: block; font-size: 0.9rem; margin: 0.75rem 0 0.25rem; font-weight: 600; }
+    input, select, button { width: 100%; padding: 0.6rem; border: 1px solid #d1d5db; border-radius: 6px; box-sizing: border-box; font-size: 1rem; }
+    button { background: #2563eb; color: #fff; border: none; margin-top: 1rem; cursor: pointer; font-weight: 600; }
+    button:hover { background: #1d4ed8; }
+    .hidden { display: none; }
+    .msg { margin-top: 1rem; padding: 0.75rem; border-radius: 6px; font-size: 0.9rem; }
+    .success { background: #dcfce7; color: #166534; }
+    .error { background: #fee2e2; color: #991b1b; }
+    .balances { display: flex; gap: 1rem; margin-bottom: 1rem; }
+    .acct { flex: 1; background: #f9fafb; padding: 0.75rem; border: 1px solid #e5e7eb; border-radius: 6px; }
+  </style>
+</head>
+<body>
+  <div class="card" id="login-view">
+    <h1>CoreBank Login</h1>
+    <form id="login-form">
+      <label for="username">Username</label>
+      <input id="username" name="username" type="text" value="alice_doe" required />
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" value="password123" required />
+      <button type="submit" data-testid="login-btn">Sign In</button>
+    </form>
+    <div id="login-msg" class="msg hidden"></div>
+  </div>
+
+  <div class="card hidden" id="dashboard-view">
+    <h2>Funds Transfer</h2>
+    <div class="balances">
+      <div class="acct">
+        <strong>CHK-1001</strong><br />
+        $<span id="bal-CHK-1001" data-testid="bal-CHK-1001">--</span>
+      </div>
+      <div class="acct">
+        <strong>SAV-2001</strong><br />
+        $<span id="bal-SAV-2001" data-testid="bal-SAV-2001">--</span>
+      </div>
+    </div>
+
+    <form id="transfer-form">
+      <label for="from_account">From Account</label>
+      <select id="from_account" name="from_account">
+        <option value="CHK-1001">CHK-1001 (Checking)</option>
+        <option value="SAV-2001">SAV-2001 (Savings)</option>
+      </select>
+      <label for="to_account">To Account</label>
+      <select id="to_account" name="to_account">
+        <option value="SAV-2001">SAV-2001 (Savings)</option>
+        <option value="CHK-1001">CHK-1001 (Checking)</option>
+      </select>
+      <label for="amount">Amount (USD)</label>
+      <input id="amount" name="amount" type="text" placeholder="100.00" required />
+      <button type="submit" data-testid="transfer-btn">Submit Transfer</button>
+    </form>
+    <div id="transfer-msg" class="msg hidden"></div>
+  </div>
+
+  <script>
+    let token = "";
+
+    function showMsg(el, text, isError = false) {
+      el.textContent = text;
+      el.className = "msg " + (isError ? "error" : "success");
+    }
+
+    async function refreshBalances() {
+      for (const id of ["CHK-1001", "SAV-2001"]) {
+        const res = await fetch(`/accounts/${id}`, {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        if (res.ok) {
+          const data = await res.json();
+          document.getElementById(`bal-${id}`).textContent = data.balance;
+        }
+      }
+    }
+
+    document.getElementById("login-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const username = document.getElementById("username").value.trim();
+      const password = document.getElementById("password").value.trim();
+      const res = await fetch("/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, password })
+      });
+      if (!res.ok) {
+        showMsg(document.getElementById("login-msg"), "Invalid credentials", true);
+        return;
+      }
+      const data = await res.json();
+      token = data.access_token;
+      document.getElementById("login-view").classList.add("hidden");
+      document.getElementById("dashboard-view").classList.remove("hidden");
+      await refreshBalances();
+    });
+
+    document.getElementById("transfer-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const payload = {
+        from_account: document.getElementById("from_account").value,
+        to_account: document.getElementById("to_account").value,
+        amount: document.getElementById("amount").value.trim(),
+        currency: "USD"
+      };
+      const res = await fetch("/transfers", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+          "Idempotency-Key": `ui-${Date.now()}-${Math.random().toString(16).slice(2)}`
+        },
+        body: JSON.stringify(payload)
+      });
+      const body = await res.json();
+      const msgEl = document.getElementById("transfer-msg");
+      if (!res.ok) {
+        const code = body.error_code || (body.detail && body.detail.error_code) || "TRANSFER_FAILED";
+        showMsg(msgEl, `Transfer rejected: ${code}`, true);
+        return;
+      }
+      showMsg(msgEl, `Transfer completed: ${body.transfer_id} ($${body.amount})`);
+      await refreshBalances();
+    });
+  </script>
+</body>
+</html>

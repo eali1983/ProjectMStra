@@ -4,10 +4,10 @@ from playwright.sync_api import Page, expect
 class TransferPage:
     def __init__(self, page: Page, base_url: str):
         self.page = page
-        self.base_url = base_url
+        self.base_url = base_url.rstrip("/")
 
     def goto(self):
-        self.page.goto(f"{self.base_url}/transfers")
+        self.page.goto(f"{self.base_url}/")
 
     def submit_transfer(self, from_acct: str, to_acct: str, amount: str):
         self.page.get_by_label("From Account").select_option(from_acct)
@@ -16,7 +16,7 @@ class TransferPage:
         self.page.get_by_role("button", name="Submit Transfer").click()
 
     def expect_transfer_completed(self, amount_text: str):
-        status_banner = self.page.get_by_test_id("transfer-status")
+        status_banner = self.page.locator("#transfer-msg")
         expect(status_banner).to_be_visible()
-        expect(status_banner).to_contain_text("COMPLETED")
-        expect(self.page.get_by_test_id("recent-activity")).to_contain_text(amount_text)
+        expect(status_banner).to_contain_text("Transfer completed")
+        expect(status_banner).to_contain_text(amount_text)
