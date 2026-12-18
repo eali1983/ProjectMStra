@@ -32,3 +32,18 @@ corebank/
 ├── pytest.ini                    # Test paths, markers & CLI options
 ├── requirements.txt              # Python dependencies
 └── README.md                     # Project documentation
+
+
+
+## CoreBank Desktop (`CoreBankDesktop.exe`)
+
+### Build  on PC
+Run from the project root (`corebank/`), not from `mock_api/static/`:
+
+```powershell
+.\dist\CoreBankDesktop\CoreBankDesktop.exe
+python desktop_app.py
+python -m PyInstaller --noconfirm --clean --console --name CoreBankDesktop --add-data "mock_api/static;mock_api/static" desktop_app.py
+
+### on HTML
+Get-NetTCPConnection -LocalPort 8000 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force }

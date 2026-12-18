@@ -1,17 +1,33 @@
-from decimal import Decimal, InvalidOperation
+from collections.abc import Callable
 from pathlib import Path
-import uuid
 from fastapi import FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
+
+from mock_api.db import BankDatabase
 
 app = FastAPI(title="CoreBank Mock API")
 STATIC_DIR = Path(__file__).parent / "static"
+db = BankDatabase()
+
+_shutdown_callback: Callable[[], None] | None = None
+
+
+def set_shutdown_callback(callback: Callable[[], None] | None) -> None:
+    global _shutdown_callback
+    _shutdown_callback = callback
 
 
 @app.get("/")
 def serve_ui():
     return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.post("/system/exit")
+def exit_application():
+    if _shutdown_callback is not None:
+        _shutdown_callback()
+    return {"status": "shutting_down"}
 
 
 class LoginRequest(BaseModel):
@@ -26,15 +42,6 @@ class TransferRequest(BaseModel):
     currency: str = "USD"
 
 
-ACCOUNTS: dict[str, dict[str, str]] = {
-    "CHK-1001": {"account_id": "CHK-1001", "owner": "alice_doe", "balance": "1500.00"},
-    "SAV-2001": {"account_id": "SAV-2001", "owner": "alice_doe", "balance": "500.00"},
-    "CHK-9999": {"account_id": "CHK-9999", "owner": "bob_smith", "balance": "5000.00"},
-}
-
-IDEMPOTENCY_STORE: dict[str, dict] = {}
-
-
 @app.post("/auth/login")
 def login(payload: LoginRequest):
     if not payload.username or not payload.password:
@@ -46,7 +53,7 @@ def login(payload: LoginRequest):
 def get_account(account_id: str, authorization: str | None = Header(default=None)):
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail={"error_code": "UNAUTHORIZED"})
-    account = ACCOUNTS.get(account_id)
+    account = db.get_account(account_id)
     if not account:
         raise HTTPException(status_code=404, detail={"error_code": "ACCOUNT_NOT_FOUND"})
     return account
@@ -64,60 +71,22 @@ async def create_transfer(
 
     requester = authorization.replace("Bearer ", "").replace("mock-token-", "", 1)
 
-    if idempotency_key and idempotency_key in IDEMPOTENCY_STORE:
-        return IDEMPOTENCY_STORE[idempotency_key]
-
-    try:
-        amount = Decimal(payload.amount).quantize(Decimal("0.01"))
-    except InvalidOperation:
-        raise HTTPException(status_code=422, detail={"error_code": "INVALID_AMOUNT"})
-
-    if amount <= Decimal("0.00"):
-        raise HTTPException(status_code=422, detail={"error_code": "INVALID_AMOUNT"})
-
-    if payload.from_account == payload.to_account:
-        raise HTTPException(
-            status_code=400,
-            detail={
-                "error_code": "SAME_ACCOUNT_TRANSFER",
-                "message": "Source and destination accounts must differ",
-            },
-        )
-
-    source = ACCOUNTS.get(payload.from_account)
-    dest = ACCOUNTS.get(payload.to_account)
-    if not source or not dest:
-        raise HTTPException(status_code=404, detail={"error_code": "ACCOUNT_NOT_FOUND"})
-
-    if source["owner"] != requester:
-        raise HTTPException(
-            status_code=403,
-            detail={"error_code": "UNAUTHORIZED_ACCOUNT_ACCESS"},
-        )
-
-    source_bal = Decimal(source["balance"])
-    dest_bal = Decimal(dest["balance"])
-
-    if source_bal < amount:
-        raise HTTPException(
-            status_code=422,
-            detail={"error_code": "INSUFFICIENT_FUNDS"},
-        )
-
-    source["balance"] = f"{source_bal - amount:.2f}"
-    dest["balance"] = f"{dest_bal + amount:.2f}"
-
-    result = {
-        "transfer_id": f"txn-{uuid.uuid4().hex[:8]}",
-        "status": "COMPLETED",
-        "from_account": payload.from_account,
-        "to_account": payload.to_account,
-        "amount": f"{amount:.2f}",
-        "currency": payload.currency,
-        "url": str(request.url),
-    }
-
     if idempotency_key:
-        IDEMPOTENCY_STORE[idempotency_key] = result
+        cached = db.get_idempotent_response(idempotency_key)
+        if cached:
+            status_code, body = cached
+            return JSONResponse(status_code=status_code, content=body)
 
-    return result
+    status_code, body = db.execute_transfer(
+        requester=requester,
+        from_account=payload.from_account,
+        to_account=payload.to_account,
+        amount_raw=payload.amount,
+        currency=payload.currency,
+        url=str(request.url),
+    )
+
+    if idempotency_key and status_code in (200, 201):
+        db.save_idempotent_response(idempotency_key, status_code, body)
+
+    return JSONResponse(status_code=status_code, content=body)

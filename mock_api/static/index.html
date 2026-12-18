@@ -12,12 +12,15 @@
     input, select, button { width: 100%; padding: 0.6rem; border: 1px solid #d1d5db; border-radius: 6px; box-sizing: border-box; font-size: 1rem; }
     button { background: #2563eb; color: #fff; border: none; margin-top: 1rem; cursor: pointer; font-weight: 600; }
     button:hover { background: #1d4ed8; }
+    .secondary-btn { background: #374151; margin-top: 0.75rem; }
+    .secondary-btn:hover { background: #1f2937; }
     .hidden { display: none; }
     .msg { margin-top: 1rem; padding: 0.75rem; border-radius: 6px; font-size: 0.9rem; }
     .success { background: #dcfce7; color: #166534; }
     .error { background: #fee2e2; color: #991b1b; }
     .balances { display: flex; gap: 1rem; margin-bottom: 1rem; }
     .acct { flex: 1; background: #f9fafb; padding: 0.75rem; border: 1px solid #e5e7eb; border-radius: 6px; }
+    .hint { font-size: 0.8rem; color: #4b5563; margin-top: 0.25rem; }
   </style>
 </head>
 <body>
@@ -59,17 +62,32 @@
       </select>
       <label for="amount">Amount (USD)</label>
       <input id="amount" name="amount" type="text" placeholder="100.00" required />
+      <div id="amount-hint" class="hint">Valid range: &gt; $0.00 up to available balance.</div>
       <button type="submit" data-testid="transfer-btn">Submit Transfer</button>
     </form>
     <div id="transfer-msg" class="msg hidden"></div>
+    <button id="new-transfer-btn" class="secondary-btn" type="button" data-testid="new-transfer-btn" onclick="resetTransferForm()">New Transfer</button>
   </div>
 
   <script>
     let token = "";
+    const balances = { "CHK-1001": 0, "SAV-2001": 0 };
 
     function showMsg(el, text, isError = false) {
       el.textContent = text;
       el.className = "msg " + (isError ? "error" : "success");
+    }
+
+    function updateAmountHint() {
+      const fromAcct = document.getElementById("from_account").value;
+      const maxAmt = balances[fromAcct] ?? 0;
+      const amountInput = document.getElementById("amount");
+      const hintEl = document.getElementById("amount-hint");
+
+      amountInput.placeholder = maxAmt > 0 ? `Up to ${maxAmt.toFixed(2)}` : "0.00";
+      if (hintEl) {
+        hintEl.textContent = `Valid range for ${fromAcct}: > $0.00 up to $${maxAmt.toFixed(2)}`;
+      }
     }
 
     async function refreshBalances() {
@@ -79,10 +97,15 @@
         });
         if (res.ok) {
           const data = await res.json();
+          const num = Number(data.balance);
+          balances[id] = Number.isFinite(num) ? num : 0;
           document.getElementById(`bal-${id}`).textContent = data.balance;
         }
       }
+      updateAmountHint();
     }
+
+    document.getElementById("from_account").addEventListener("change", updateAmountHint);
 
     document.getElementById("login-form").addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -106,10 +129,41 @@
 
     document.getElementById("transfer-form").addEventListener("submit", async (e) => {
       e.preventDefault();
+      const fromAccount = document.getElementById("from_account").value;
+      const toAccount = document.getElementById("to_account").value;
+      const amountInput = document.getElementById("amount");
+      const rawAmount = parseFloat(amountInput.value.trim());
+      const maxAllowed = balances[fromAccount] ?? 0;
+      const msgEl = document.getElementById("transfer-msg");
+
+      if (fromAccount === toAccount) {
+        showMsg(msgEl, "Choose a different To Account than From Account.", true);
+        return;
+      }
+      if (!Number.isFinite(rawAmount) || rawAmount <= 0) {
+        showMsg(msgEl, "Enter an amount greater than 0.", true);
+        return;
+      }
+      if (maxAllowed <= 0) {
+        showMsg(msgEl, `${fromAccount} has $0.00 available.`, true);
+        return;
+      }
+      if (rawAmount > maxAllowed) {
+        const safeAmount = Math.max(0.01, Number((maxAllowed / 2).toFixed(2)));
+        const clamped = Math.min(safeAmount, maxAllowed);
+        amountInput.value = clamped.toFixed(2);
+        showMsg(
+          msgEl,
+          `Amount exceeded ${fromAccount} balance ($${maxAllowed.toFixed(2)}). Adjusted to $${clamped.toFixed(2)} — click Submit Transfer again.`,
+          true
+        );
+        return;
+      }
+
       const payload = {
-        from_account: document.getElementById("from_account").value,
-        to_account: document.getElementById("to_account").value,
-        amount: document.getElementById("amount").value.trim(),
+        from_account: fromAccount,
+        to_account: toAccount,
+        amount: rawAmount.toFixed(2),
         currency: "USD"
       };
       const res = await fetch("/transfers", {
@@ -122,7 +176,6 @@
         body: JSON.stringify(payload)
       });
       const body = await res.json();
-      const msgEl = document.getElementById("transfer-msg");
       if (!res.ok) {
         const code = body.error_code || (body.detail && body.detail.error_code) || "TRANSFER_FAILED";
         showMsg(msgEl, `Transfer rejected: ${code}`, true);
@@ -131,6 +184,25 @@
       showMsg(msgEl, `Transfer completed: ${body.transfer_id} ($${body.amount})`);
       await refreshBalances();
     });
+
+    function resetTransferForm() {
+      const amountInput = document.getElementById("amount");
+      const toAccountInput = document.getElementById("to_account");
+      const msgEl = document.getElementById("transfer-msg");
+
+      if (amountInput) {
+        amountInput.value = "";
+        amountInput.focus();
+      }
+      if (toAccountInput) {
+        toAccountInput.selectedIndex = 0;
+      }
+      if (msgEl) {
+        msgEl.textContent = "";
+        msgEl.className = "msg hidden";
+      }
+      updateAmountHint();
+    }
   </script>
 </body>
 </html>
